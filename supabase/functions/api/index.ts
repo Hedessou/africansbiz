@@ -50,6 +50,25 @@ const UUID = "[0-9a-f-]{36}";
 const SITE = Deno.env.get("SITE_ORIGIN") ?? "https://hedessou.github.io/africansbiz/";
 const API_PUBLIC = (Deno.env.get("SUPABASE_URL") ?? "") + "/functions/v1/api";
 
+// Alerte Telegram à l'administrateur. Ne bloque jamais la requête.
+// Secrets TELEGRAM_BOT_TOKEN + TELEGRAM_ADMIN_CHAT, sinon table privée « reglages » (clés telegram_bot_token, telegram_admin_chat).
+async function alerteAdmin(texte: string) {
+  try {
+    let tok = Deno.env.get("TELEGRAM_BOT_TOKEN"), chat = Deno.env.get("TELEGRAM_ADMIN_CHAT");
+    if (!tok || !chat) {
+      const { data } = await admin.from("reglages").select("cle, valeur").in("cle", ["telegram_bot_token", "telegram_admin_chat"]);
+      const r = Object.fromEntries((data ?? []).map((x: any) => [x.cle, x.valeur]));
+      tok ||= r.telegram_bot_token; chat ||= r.telegram_admin_chat;
+    }
+    if (!tok || !chat) return;
+    await fetch(`https://api.telegram.org/bot${tok}/sendMessage`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ chat_id: chat, text: texte.slice(0, 3900), disable_web_page_preview: true }),
+      signal: AbortSignal.timeout(5000),
+    });
+  } catch (_) { /* l'alerte ne doit jamais faire échouer la commande */ }
+}
+
 async function profileOf(userId: string) {
   const { data } = await admin.from("profiles").select("*").eq("id", userId).maybeSingle();
   const p = data ?? { plan: "free", credits: 0, plan_until: null, banned: false, role: "client" };
@@ -271,6 +290,7 @@ Deno.serve(async (req) => {
       if (error) return err("Commande impossible, réessaie", 500);
       await addEvent(o.id, "status", "Commande reçue", fixe ? `Prix fixe : ${svc.prix} F` : "Devis gratuit sous 24 h", user.id);
       if (b.whatsapp) await admin.from("profiles").update({ whatsapp: String(b.whatsapp).slice(0, 30) }).eq("id", user.id);
+      await alerteAdmin(`🧾 Nouvelle commande ${o.ref}\nService : ${svc.nom}${fixe ? ` (prix fixe ${svc.prix} F)` : " — DEVIS À ENVOYER"}\nClient : ${user.email ?? "?"}${b.whatsapp ? `\nWhatsApp : ${String(b.whatsapp).slice(0, 30)}` : ""}\n\n${brief.slice(0, 800)}\n\n👉 ${SITE.replace(/\/$/, "")}/#admin`);
       return json({ order: (await shapeOrders([o], false))[0] });
     }
 
@@ -320,6 +340,7 @@ Deno.serve(async (req) => {
         const { data: msg, error } = await admin.from("messages").insert({ order_id: o.id, sender: user.id, sender_role: role, body: text })
           .select("id, sender_role, body, created_at").single();
         if (error) return err("Envoi impossible", 500);
+        if (!asAdmin) await alerteAdmin(`💬 Message client sur ${o.ref}\n${user.email ?? ""}\n\n${text.slice(0, 800)}\n\n👉 ${SITE.replace(/\/$/, "")}/#admin`);
         await admin.from("orders").update(asAdmin
           ? { client_unread: o.client_unread + 1, updated_at: new Date().toISOString() }
           : { admin_unread: o.admin_unread + 1, updated_at: new Date().toISOString() }).eq("id", o.id);
