@@ -711,7 +711,7 @@ async function jeton(){
 const reel = {
   async call(path, opts={}){
     const t = await jeton();
-    const r = await fetch(CONFIG.SUPABASE_URL+"/functions/v1/api"+path, {...opts, headers:{"content-type":"application/json", apikey:CONFIG.SUPABASE_ANON_KEY, authorization:"Bearer "+(t||CONFIG.SUPABASE_ANON_KEY)}});
+    const r = await fetch(CONFIG.SUPABASE_URL+"/functions/v1/api"+path, {...opts, headers:{"content-type":"application/json", apikey:CONFIG.SUPABASE_ANON_KEY, authorization:"Bearer "+(t||CONFIG.SUPABASE_ANON_KEY), ...(opts.headers||{})}});
     const j = await r.json().catch(()=>({}));
     if(!r.ok) throw new Error(j.error || "Erreur "+r.status);
     return j;
@@ -740,7 +740,7 @@ const reel = {
   statutPaiement(id){ return this.call("/pay/status?id="+encodeURIComponent(id)); },
   otpPaiement(id, otp){ return this.post("/pay/otp", {payment_id:id, otp}); },
   creerBoite(name, domain){ return this.post("/mailbox", {name, domain}); },
-  mails(b){ return this.call(`/mailbox/messages?address=${encodeURIComponent(b.address)}&token=${encodeURIComponent(b.token)}`); },
+  mails(b){ return this.call(`/mailbox/messages?address=${encodeURIComponent(b.address)}`, {headers:{"x-mailbox-token":b.token}}); },
   formulesPub(){ return this.call("/annonces/formules"); },
   servirPub(){ return this.call("/annonces/servir"); },
   creerAnnonce(b){ return this.post("/annonces", b); },
