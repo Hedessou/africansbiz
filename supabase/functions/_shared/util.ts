@@ -1,20 +1,35 @@
 // Outils communs aux Edge Functions AfricansBiz
 import { createClient, SupabaseClient } from "npm:@supabase/supabase-js@2";
 
+const DEFAULT_ORIGIN = Deno.env.get("SITE_ORIGIN") ?? "https://africansbiz.com";
+
 export const cors = {
-  "Access-Control-Allow-Origin": Deno.env.get("SITE_ORIGIN") ?? "*",
-  "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-secret, x-to, x-from",
+  "Access-Control-Allow-Origin": DEFAULT_ORIGIN,
+  "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-secret, x-to, x-from, x-mailbox-token",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Vary": "Origin",
 };
 
-export function json(data: unknown, status = 200): Response {
+const ALLOWED_ORIGINS = new Set([
+  DEFAULT_ORIGIN.replace(/\/$/, ""),
+  "https://africansbiz.com",
+  "https://www.africansbiz.com",
+]);
+
+export function corsFor(req: Request): Record<string, string> {
+  const origin = (req.headers.get("origin") ?? "").replace(/\/$/, "");
+  const allowed = origin && ALLOWED_ORIGINS.has(origin) ? origin : DEFAULT_ORIGIN;
+  return { ...cors, "Access-Control-Allow-Origin": allowed };
+}
+
+export function json(data: unknown, status = 200, req?: Request): Response {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { ...cors, "content-type": "application/json; charset=utf-8" },
+    headers: { ...(req ? corsFor(req) : cors), "content-type": "application/json; charset=utf-8" },
   });
 }
 
-export const err = (message: string, status = 400) => json({ error: message }, status);
+export const err = (message: string, status = 400, req?: Request) => json({ error: message }, status, req);
 
 // Client "administrateur" : contourne RLS. Ne JAMAIS l'exposer au navigateur.
 export const admin: SupabaseClient = createClient(
@@ -63,7 +78,10 @@ export async function inboundSecret(): Promise<string> {
 }
 
 export function clientIp(req: Request): string {
-  return (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || "inconnu";
+  const cfIp = req.headers.get("cf-connecting-ip")?.trim();
+  if (cfIp) return cfIp;
+  const xff = (req.headers.get("x-forwarded-for") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  return xff.length ? xff[xff.length - 1] : "inconnu";
 }
 
 export const PACKS: Record<string, { price: number; label: string }> = {

@@ -33,9 +33,18 @@
 // Déploiement : supabase functions deploy api --no-verify-jwt
 // =========================================================
 import {
-  admin, ANNONCE_FORMULES, checkAndApply, clientIp, cors, DIAL, err, getUser, json, MAIL_HOURS, PACKS, PAY_ERRORS, payNetworks,
-  randomToken, saspay, SasPayError, sha256,
+  admin, ANNONCE_FORMULES, checkAndApply, clientIp, cors, corsFor, DIAL, err, getUser, json, MAIL_HOURS, PACKS, PAY_ERRORS, payNetworks,
+  randomToken, safeEqual, saspay, SasPayError, sha256,
 } from "../_shared/util.ts";
+
+function isValidHttpsUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    return u.protocol === "https:" && Boolean(u.hostname) && !u.username && !u.password;
+  } catch {
+    return false;
+  }
+}
 
 const DOMAINS = (Deno.env.get("MAIL_DOMAINS") ?? "africansbiz.com").split(",").map((d) => d.trim().toLowerCase());
 const MAILBOXES_PER_IP_PER_HOUR = 20;
@@ -167,7 +176,7 @@ async function pushPayment(
 }
 
 Deno.serve(async (req) => {
-  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+  if (req.method === "OPTIONS") return new Response("ok", { headers: corsFor(req) });
 
   const url = new URL(req.url);
   const path = url.pathname.replace(/^.*\/api/, "") || "/";
@@ -225,9 +234,9 @@ Deno.serve(async (req) => {
 
     if (req.method === "GET" && path === "/mailbox/messages") {
       const address = (url.searchParams.get("address") ?? "").toLowerCase();
-      const token = url.searchParams.get("token") ?? "";
+      const token = req.headers.get("x-mailbox-token") ?? url.searchParams.get("token") ?? "";
       const { data: mb } = await admin.from("mailboxes").select("id, token, expires_at").eq("address", address).maybeSingle();
-      if (!mb || mb.token !== token) return err("Boîte introuvable", 404);
+      if (!mb || !safeEqual(mb.token, token)) return err("Boîte introuvable", 404);
       if (new Date(mb.expires_at) < new Date()) return err("Boîte expirée", 404);
       const { data } = await admin.from("emails").select("id, from_addr, subject, body_text, body_html, received_at")
         .eq("mailbox_id", mb.id).order("received_at", { ascending: false }).limit(50);
@@ -323,7 +332,10 @@ Deno.serve(async (req) => {
       if (req.method === "GET" && action === "/messages") {
         let q = admin.from("messages").select("id, sender_role, body, created_at").eq("order_id", o.id).order("created_at").limit(500);
         const after = url.searchParams.get("after");
-        if (after) q = q.gt("created_at", after);
+        if (after) {
+          if (Number.isNaN(Date.parse(after))) return err("Paramètre after invalide", 400);
+          q = q.gt("created_at", after);
+        }
         const { data } = await q;
         await admin.from("orders").update(asAdmin ? { admin_unread: 0 } : { client_unread: 0 }).eq("id", o.id);
         return json({ messages: (data ?? []).map((x) => ({ id: x.id, sender: x.sender_role, body: x.body, created_at: x.created_at })) });
@@ -386,7 +398,7 @@ Deno.serve(async (req) => {
 
         if (action === "/deliver") {
           const label = String(body.label ?? "").trim().slice(0, 120), link = String(body.url ?? "").trim();
-          if (!label || !/^https:\/\/[^\s]+$/.test(link)) return err("Nom et lien https requis");
+          if (!label || !isValidHttpsUrl(link)) return err("Nom et lien https requis");
           await admin.from("orders").update({ status: "validation", client_unread: o.client_unread + 1 }).eq("id", o.id);
           await addEvent(o.id, "delivery", label, link.slice(0, 1000), user.id);
           return json({ ok: true });
@@ -403,7 +415,7 @@ Deno.serve(async (req) => {
       const titre = String(b.titre ?? "").trim(), texte = String(b.texte ?? "").trim(), lien = String(b.lien ?? "").trim();
       if (titre.length < 3 || titre.length > 60) return err("Titre : 3 à 60 caractères");
       if (texte.length < 10 || texte.length > 160) return err("Texte : 10 à 160 caractères");
-      if (!/^https:\/\/[^\s]+$/.test(lien) || lien.length > 300) return err("Lien https:// valide requis");
+      if (!isValidHttpsUrl(lien) || lien.length > 300) return err("Lien https:// valide requis");
       const { count } = await admin.from("annonces").select("id", { count: "exact", head: true })
         .eq("user_id", user.id).eq("statut", "a_payer");
       if ((count ?? 0) >= 5) return err("Tu as déjà 5 annonces en attente de paiement", 429);
