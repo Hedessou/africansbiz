@@ -3,7 +3,8 @@
 import re, json, os, html, datetime
 RACINE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 B = "https://africansbiz.com"
-sql = open(f"{RACINE}/supabase/migrations/002_commandes.sql", encoding="utf-8").read()
+import glob
+sql = "\n".join(open(f, encoding="utf-8").read() for f in sorted(glob.glob(f"{RACINE}/supabase/migrations/*.sql")))
 CAT = {}
 for m in re.finditer(r"\('([a-z-]+)','(creer|automatiser|gerer|installer|rediger)','((?:[^']|'')*)','((?:[^']|'')*)',\d+,'(\w+)',(null|'[^']*'),'((?:[^']|'')*)'", sql):
     CAT[m.group(1)] = {"famille": m.group(2), "nom": m.group(3).replace("''", "'"), "accroche": m.group(4).replace("''", "'"), "delai": m.group(7).replace("''", "'")}
@@ -58,6 +59,10 @@ T = {
    "Développeurs et curieux qui veulent coder avec une IA depuis leur téléphone Android, sans ordinateur.",
    ["Installation guidée à distance dans Termux", "Configuration prête à l'emploi", "Premiers pas expliqués", "Abonnement Claude à ta charge"],
    ("Mon téléphone est-il compatible ?", "La plupart des Android récents le sont ; indique ton modèle et ta version d'Android dans la commande.")),
+ "opencode": ("Installation d'OpenCode avec une IA gratuite sur Android (Termux)",
+   "Développeurs, étudiants et curieux qui veulent un agent IA de programmation sur leur téléphone, sans payer d'abonnement.",
+   ["Installation guidée à distance d'OpenCode dans Termux", "Branchement sur des modèles IA gratuits (Kimi, Qwen, Nemotron…)", "Configuration prête à l'emploi", "Premiers pas expliqués"],
+   ("L'IA est-elle vraiment gratuite ?", "Oui : on la branche sur des fournisseurs qui offrent un accès gratuit, avec des limites d'utilisation raisonnables. Aucun abonnement n'est nécessaire.")),
  "antigravity": ("Installation d'Antigravity CLI (Google) sur Android",
    "Ceux qui veulent utiliser l'agent de programmation de Google depuis leur téléphone avec leur compte Google.",
    ["Installation de l'agent dans Termux", "Connexion à ton compte Google", "Configuration et premiers essais", "Conseils d'utilisation"],
